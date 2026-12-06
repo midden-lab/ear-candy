@@ -118,6 +118,7 @@ export const adminAnalyticsRoute: FastifyPluginAsync = async (app) => {
 
     const breakdowns: AnalyticsBreakdowns = {
       countries: breakdownFor(app, 'country', ws),
+      regions: breakdownFor(app, 'region', ws),
       devices: breakdownFor(app, 'device_type', ws),
       browsers: breakdownFor(app, 'browser', ws),
       os: breakdownFor(app, 'os', ws),

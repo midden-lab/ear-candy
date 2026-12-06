@@ -28,7 +28,8 @@ export default function PrivacyNotice({ analyticsEnabled, onAdminClick }: Privac
           <summary>Anonymous listening analytics</summary>
           <p>
             This site anonymously tracks page views and playback. This includes the episode,
-            device/browser type, and a country resolved from your IP address, which is never stored.
+            device/browser type, and a country and state/province resolved from your IP address,
+            which is never stored.
             No data is shared with or sent to any third party.
           </p>
         </details>

@@ -102,7 +102,7 @@ Both are required; the server will refuse to start in production if either is mi
 | `PUBLIC_ORIGIN` | Pins the origin (`scheme://host[:port]`, no trailing slash) used in Open Graph preview tags served to link-preview crawlers, instead of trusting the request's `Host` header. Fine to leave unset for most deployments, but note that **while it's unset the preview origin is whatever `Host` the request carries** — an attacker can reflect their own hostname into `og:url` (low severity, HTML-escaped metadata only). A value that isn't a bare `scheme://host[:port]` (e.g. one with a path) is ignored and falls back silently, so double-check what you set. With this repo's `ci-cd.yml`, set it as the GitHub repository *variable* `PUBLIC_ORIGIN`; leaving the variable unset keeps the fallback. |
 | `TRUSTED_PROXY_IPS` | Comma-separated IPs Fastify trusts to set `X-Forwarded-For` (your reverse proxy's address, as seen from inside the app's own network namespace). Defaults to loopback only (`127.0.0.1,::1`). If your reverse proxy runs on the host while the app runs in a container, this is likely your Docker bridge gateway address, not loopback — check with `docker network inspect bridge`. |
 | `EVENTS_RETENTION_DAYS` | Optional, **off by default**. Keep analytics events for this many days and permanently delete older ones (at startup, then every 24 hours). Must be a whole number of at least 30; anything else — including unset or empty — means nothing is ever deleted. Only the analytics `events` table is affected. Deletion can't be undone, so older history survives only in your database backups. With this repo's `ci-cd.yml`, set it as the GitHub repository *variable* `EVENTS_RETENTION_DAYS`. |
-| `GEOIP_DB_PATH` | Path to a local `.mmdb` GeoIP country database, used to resolve listener country for the analytics dashboard's geography breakdown. Optional — analytics work fully without it, the country breakdown is just empty until it's set. Run `scripts/fetch-geoip-db.sh [path]` to download a free, no-signup-required database (DB-IP's "IP to Country Lite", CC BY 4.0 — attribute DB-IP.com wherever the country data is shown). Re-run that script periodically (roughly monthly) to keep the database current; nothing does this automatically. |
+| `GEOIP_DB_PATH` | Path to a local `.mmdb` GeoIP database, used to resolve listener country (and, with the bigger City Lite database, state/province) for the analytics dashboard's geography breakdowns. Optional — analytics work fully without it, the country and region breakdowns are just empty until it's set. Run `scripts/fetch-geoip-db.sh [path]` to download a free, no-signup-required database (DB-IP's "IP to Country Lite", CC BY 4.0 — attribute DB-IP.com wherever the data is shown), or add `--city` for DB-IP's "IP to City Lite" database — the one the region breakdown needs (a region is the state or province name as DB-IP spells it, prefixed by the country code, e.g. `US / California`). Re-run that script periodically (roughly monthly) to keep the database current and restart the app afterwards; nothing does this automatically. |
 
 ### Data persistence
 
@@ -133,20 +133,36 @@ Audio can be provided as an external URL or uploaded directly through the episod
 
 ## Analytics
 
-Ear Candy includes first-party, self-hosted analytics — page views, episode plays/completions, and lightweight audience-shape breakdowns (country, device/browser/OS, referrer). Everything is stored in your own SQLite database; nothing is sent to a third party, and no external account is required for it to work.
+Ear Candy includes first-party, self-hosted analytics — page views, episode plays/completions, and lightweight audience-shape breakdowns (country, region — state/province, device/browser/OS, referrer). Everything is stored in your own SQLite database; nothing is sent to a third party, and no external account is required for it to work.
 
 It's **on by default** — a fresh deployment shows working analytics immediately, since the data never leaves your host either way. Two independent toggles are available from the admin Settings tab:
 
 - **Enable analytics** — turns data collection off entirely if you'd rather not collect anything, even locally.
 - **Track returning listeners** — uses a persistent, random, non-identifying id (stored in the listener's own browser) to distinguish new vs. returning visits in the dashboard. When off, a fresh id is used per visit instead, and analytics still work fully — you just won't get the new-vs-returning split.
 
-Country-level geography is optional and degrades gracefully: without a `.mmdb` database configured (see `GEOIP_DB_PATH` above), the country breakdown is simply empty — nothing else is affected.
+Geography is optional and degrades gracefully: without a `.mmdb` database configured (see `GEOIP_DB_PATH` above), the country and region breakdowns are simply empty — nothing else is affected.
+
+**The region (state/province) breakdown needs the bigger database.** `scripts/fetch-geoip-db.sh` downloads DB-IP's free "IP to Country Lite" file by default, and that tier carries no subdivision data at all — with it, the dashboard's `Regions` panel stays empty no matter how much traffic you get. Fetch DB-IP's free "IP to City Lite" file instead with `--city`, then point `GEOIP_DB_PATH` at whatever the script wrote and restart the app:
+
+```bash
+scripts/fetch-geoip-db.sh --city <your-data-dir>/geoip/dbip-city-lite.mmdb
+```
+
+A region is stored as the state or province name as DB-IP spells it, prefixed by the country code — `US / California`, `FR / Île-de-France` — rather than an ISO 3166-2 code, because City Lite's subdivisions carry names but no codes.
+
+Three things to weigh before you switch:
+
+- **It's a much larger file, read into memory.** City Lite is about 60 MB to download and about 120 MB uncompressed (measured 2026-12), against a few MB for Country Lite — and the app reads the whole database into memory once, on first use, so expect the server process to grow by around 120 MB.
+- **DB-IP's spelling of a name can change between monthly releases.** If DB-IP renames a state or province, the old and new spellings are separate values in `events.region`, so the counts for that region split across two rows of the panel. Nothing to fix — that is the cost of storing names instead of codes.
+- **State-level resolution is noisier than country-level.** Mobile carriers, VPNs and other shared exit points routinely resolve to the wrong state even when the country is right. Read `Regions` as a rough signal of geographic spread, not as precise data — it isn't a strictly-better version of the country breakdown.
+
+The same CC BY 4.0 attribution applies to the region data: credit DB-IP.com wherever it's shown (the admin analytics page's existing "IP geolocation by DB-IP" credit covers it). **Already have a database configured?** Re-run the script with `--city` and update `GEOIP_DB_PATH` to the new path — deployments don't upgrade themselves, and events recorded before the swap have no `region` to break down.
 
 **Setting it up:** both `docker-compose.prod.yml` and the GitHub Actions `deploy` job (`.github/workflows/ci-cd.yml`) already point `GEOIP_DB_PATH` at the same conventional location — `/app/data/geoip/dbip-country-lite.mmdb` inside the container, i.e. `<your data dir>/geoip/dbip-country-lite.mmdb` on the host (the same bind-mounted directory that holds `db.sqlite` and `uploads/`). Setting the env var alone isn't enough, though — a file also has to actually exist there. On any host with SSH access to where the container's data directory lives:
 ```bash
 scripts/fetch-geoip-db.sh <your-data-dir>/geoip/dbip-country-lite.mmdb
 ```
-run it locally against a bind-mounted volume, or copy the script up and run it directly on the host (same pattern as the one-off maintenance scripts in `server/scripts/`). Re-run it periodically (roughly monthly) — nothing does this automatically. If you're deploying your own fork via a different pipeline than this repo's `ci-cd.yml`, make sure whatever starts your production container also sets `GEOIP_DB_PATH` — a new env var doesn't take effect just because a file appears on disk; the running container has to be told where to look at start time (see issue #106, which is exactly this mistake happening once already).
+run it locally against a bind-mounted volume, or copy the script up and run it directly on the host (same pattern as the one-off maintenance scripts in `server/scripts/`). If you switch to the City Lite file for region breakdowns, `GEOIP_DB_PATH` has to be changed to that new path too — this repo's `docker-compose.prod.yml` and `ci-cd.yml` still point at `dbip-country-lite.mmdb`. Re-run it periodically (roughly monthly) — nothing does this automatically. If you're deploying your own fork via a different pipeline than this repo's `ci-cd.yml`, make sure whatever starts your production container also sets `GEOIP_DB_PATH` — a new env var doesn't take effect just because a file appears on disk; the running container has to be told where to look at start time (see issue #106, which is exactly this mistake happening once already).
 
 **Known limitation:** raw analytics events currently accumulate indefinitely — there's no built-in pruning/retention policy in this version. This is fine at small-to-moderate scale, but worth knowing if you're running a very high-traffic deployment for a long time. Tracked in [issue #102](https://github.com/midden-lab/ear-candy/issues/102).
 

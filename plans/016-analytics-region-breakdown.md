@@ -1,10 +1,11 @@
 ---
 id: analytics-region-breakdown
 title: "Add state/province (region) breakdown to first-party analytics"
-status: pending
+status: complete
 priority: 2
 created: 2026-09-09
-steps_completed: 0
+revised: 2026-12-05
+steps_completed: 7
 steps_total: 7
 tags: [analytics, geoip, backend, admin-ui]
 ---
@@ -35,6 +36,22 @@ Extends Ear Candy's existing country-level GeoIP breakdown down to state/provinc
 
 **Storage scope matches `country`'s existing pattern exactly:** `region` is stored on every event row (all four event types), same as `country` today — the *display* scoping to `page_view`-only happens in `breakdownFor` at query time, not at insert time. No new scoping logic needed.
 
+## Implementation record (2026-12-05)
+
+Implemented on branch `hephaestus/ec160-hybrid` (not yet merged). The plan text below is kept as written; where the implementation differs, this section is authoritative and the affected steps carry a note.
+
+**1. Region format changed from ISO 3166-2 codes to country code plus subdivision name (owner decision).** Step 5's implementation-time check of DB-IP's City Lite file found that it carries subdivision names but **no codes**: in the 2026-12 release, none of 19,722 sampled subdivisions had `iso_code` (for example 8.8.8.8 returns `subdivisions: [{ names: { en: "California" } }]`). Under the original rule every region would have been stored as `NULL`. The owner chose to store `"<country> / <English name>"`, for example `US / California`, `FR / Île-de-France`. Rules (in `server/src/utils/geoip.ts`): country code must be two upper-case letters; the first subdivision's `names.en` is rejected if it contains a control character other than tab, a format character (for example U+202E) or `/`; it is then NFC-normalised, trimmed and has runs of spaces and tabs collapsed; empty or over 64 code points is rejected. Checked against the real City Lite file: 4,925 of 4,941 sampled addresses with a country also got a region. Trade-off: DB-IP can rename a region between monthly releases, which splits its counts.
+
+**2. City Lite is opt-in, not a swap.** `scripts/fetch-geoip-db.sh` keeps downloading Country Lite by default (unchanged behaviour); `--city` downloads City Lite to `server/data/geoip/dbip-city-lite.mmdb` by default. Production keeps its current `GEOIP_DB_PATH` (Country Lite): `docker-compose.prod.yml` and the CI deploy job were deliberately not changed. Turning regions on in production means running the script with `--city` on the host and pointing `GEOIP_DB_PATH` at the new file in the deploy job (see issue #106).
+
+**3. Measured sizes.** City Lite 2026-12 is about 60 MB to download and about 120 MB uncompressed, all of it read into memory (the "tens of MB" in Context was low). Country Lite stays a few MB.
+
+**4. Smaller differences.** The resolver is named `resolveGeo` (not `resolveLocation`); `resolveCountry` is kept as a thin wrapper with unchanged behaviour. `PrivacyNotice.tsx` now says "a country and state/province resolved from your IP address, which is never stored" (the Notes below deferred this). Tests: two acceptance suites written before the build (`server/tests/region-acceptance.test.ts`, 41 cases; `client/src/tests/AdminAnalyticsRegion.acceptance.test.tsx`, 3 cases) plus new `resolveGeo` cases in `server/tests/geoip.test.ts` and updated migration tests, instead of extending `analytics.test.ts` and `admin-analytics.test.ts`.
+
+**Verification on the branch:** `make lint` clean; `tsc --noEmit` clean in `client/` and `server/`; server 377 tests and client 453 tests (1 skipped) pass; `make e2e` 50 passed, 2 skipped; a scripted check of `fetch-geoip-db.sh` with a fake `curl` passed 6 of 6 (URLs and destinations with and without `--city`).
+
+How it was built (hybrid orchestration experiment): Opus wrote the build plan and acceptance tests, Sonnet built the migration, resolver and storage, qwen4 built the endpoint, dashboard, script and docs. Records are kept outside this repository.
+
 ## Steps
 
 ### Step 1: Add the `events.region` column
@@ -55,14 +72,16 @@ Add to `MIGRATIONS`, version 8:
 Nullable, no default (matches `country`, which is also a nullable `TEXT` column with no default). Update the two tests that assert the exact `events` column list / exact migration count+list (`migrate.test.ts`'s `'creates the events table with the expected columns...'` and the `schema_migrations tracking` describe block's exact-array assertions) — same pattern as versions 6/7 already required.
 
 **Acceptance criteria:**
-- [ ] Fresh `:memory:` DB has `events.region`.
-- [ ] A pre-existing `events` table lacking the column gets it added (mirror the existing per-column "predates the column" test pattern).
-- [ ] `schema_migrations` records version 8 with description `'events.region'`.
-- [ ] `make test` (server) passes.
+- [x] Fresh `:memory:` DB has `events.region`.
+- [x] A pre-existing `events` table lacking the column gets it added (mirror the existing per-column "predates the column" test pattern).
+- [x] `schema_migrations` records version 8 with description `'events.region'`.
+- [x] `make test` (server) passes.
 
 ---
 
 ### Step 2: Extend the GeoIP resolver to return region alongside country
+
+> **Implemented with changes (2026-12-05):** the function is `resolveGeo`, and the region is `"<country> / <name>"` built from `names.en`, not an ISO code (City Lite has no subdivision codes). See the implementation record.
 
 **Files:** `server/src/utils/geoip.ts`, `server/tests/geoip.test.ts`
 
@@ -87,10 +106,10 @@ export async function resolveLocation(ip: string): Promise<{ country: string | n
 Keep `loadReader()`, the `ReaderState` caching, `warnOnce`, and both test-only helpers (`__resetGeoipCacheForTests`, `__setGeoipReaderForTests`) exactly as-is — only the exported resolver function and its type parameter change. `__setGeoipReaderForTests`'s fake-reader shape (`Pick<Reader<CountryResponse>, 'get'>`) becomes `Pick<Reader<CityResponse>, 'get'>` so test fakes can supply `subdivisions` too.
 
 **Acceptance criteria:**
-- [ ] `resolveLocation` returns `{ country: null, region: null }` (never throws) when the DB is unconfigured/missing/corrupt — mirror all three existing `resolveCountry` "never throws" tests.
-- [ ] A fake reader returning a response with `country.iso_code: 'US'` and `subdivisions: [{ iso_code: 'CA', ... }]` resolves `{ country: 'US', region: 'US-CA' }`.
-- [ ] A fake reader returning country but no `subdivisions` (e.g. a country too small to subdivide, or an operator still pointing `GEOIP_DB_PATH` at an old Country-tier file) resolves `{ country: 'US', region: null }` — the missing region half must not throw or produce a malformed key.
-- [ ] `make test` (server) passes.
+- [x] `resolveLocation` returns `{ country: null, region: null }` (never throws) when the DB is unconfigured/missing/corrupt — mirror all three existing `resolveCountry` "never throws" tests.
+- [ ] ~~A fake reader returning a response with `country.iso_code: 'US'` and `subdivisions: [{ iso_code: 'CA', ... }]` resolves `{ country: 'US', region: 'US-CA' }`.~~ Superseded: the equivalent case now resolves `{ country: 'US', region: 'US / California' }` from `names.en`.
+- [x] A fake reader returning country but no `subdivisions` (e.g. a country too small to subdivide, or an operator still pointing `GEOIP_DB_PATH` at an old Country-tier file) resolves `{ country: 'US', region: null }` — the missing region half must not throw or produce a malformed key.
+- [x] `make test` (server) passes.
 
 ---
 
@@ -103,9 +122,9 @@ Keep `loadReader()`, the `ReaderState` caching, `warnOnce`, and both test-only h
 Replace `const country = await resolveCountry(req.ip)` with `const { country, region } = await resolveLocation(req.ip)`. Add `region` to the `INSERT INTO events (...)` column list and bound values (immediately after `country`, matching column order elsewhere in this file).
 
 **Acceptance criteria:**
-- [ ] A stubbed/faked GeoIP reader resolving both fields results in an `events` row with `region` populated correctly for at least one event type (mirror the existing `country`-assertion tests' structure).
-- [ ] When GeoIP is unconfigured (the existing default test environment), `region` is `NULL`, same as `country` already is — no existing `analytics.test.ts` case should need behavioral changes beyond whatever the shared helper renames require.
-- [ ] `make test` (server) passes.
+- [x] A stubbed/faked GeoIP reader resolving both fields results in an `events` row with `region` populated correctly for at least one event type (mirror the existing `country`-assertion tests' structure).
+- [x] When GeoIP is unconfigured (the existing default test environment), `region` is `NULL`, same as `country` already is — no existing `analytics.test.ts` case should need behavioral changes beyond whatever the shared helper renames require.
+- [x] `make test` (server) passes.
 
 ---
 
@@ -118,13 +137,15 @@ Replace `const country = await resolveCountry(req.ip)` with `const { country, re
 Add `regions: breakdownFor(app, 'region', ws)` to the `breakdowns` object literal in `GET /admin/analytics/breakdowns`. Add `regions: { key: string; count: number }[]` to the `AnalyticsBreakdowns` interface in both `server/src/types.ts` and `client/src/types.ts`, placed after `countries` (matching the field's conceptual place next to it).
 
 **Acceptance criteria:**
-- [ ] `GET /admin/analytics/breakdowns` response includes a `regions` array, grouped/ordered identically to how `countries` already behaves (page_view-scoped, window-scoped, `count DESC`).
-- [ ] Rows with `region IS NULL` are excluded from the breakdown, matching every other `breakdownFor` column's existing behavior.
-- [ ] `make test` (server) passes.
+- [x] `GET /admin/analytics/breakdowns` response includes a `regions` array, grouped/ordered identically to how `countries` already behaves (page_view-scoped, window-scoped, `count DESC`).
+- [x] Rows with `region IS NULL` are excluded from the breakdown, matching every other `breakdownFor` column's existing behavior.
+- [x] `make test` (server) passes.
 
 ---
 
 ### Step 5: Swap the GeoIP data source to City-tier, update docs
+
+> **Implemented with changes (2026-12-05):** City Lite is opt-in via `--city`; the default download is unchanged and production config was not touched. The smoke check found City Lite has no subdivision codes, which led to the name-based format. See the implementation record.
 
 **Files:** `scripts/fetch-geoip-db.sh`, `README.md` (wherever `GEOIP_DB_PATH` / GeoIP setup is documented), `.env.example` if it mentions the file
 
@@ -133,9 +154,9 @@ Add `regions: breakdownFor(app, 'region', ws)` to the `breakdowns` object litera
 Update the script to fetch DB-IP's free City Lite `.mmdb.gz` instead of Country Lite (same CC BY 4.0 attribution requirement, same monthly-release/fallback-to-previous-month logic the script already has — verify the exact current DB-IP City Lite URL/filename pattern at implementation time, since Step Context's URL guess is not itself verified). Update the script's own header comment and any README/`.env.example` prose describing what the downloaded file contains, to mention region/state breakdowns are now included and to carry forward the two Context tradeoffs (file size / memory footprint; state-level accuracy is lower than country-level) into operator-facing docs so this isn't a silent behavior change for anyone who re-reads the setup docs later. Existing deployments must re-run `fetch-geoip-db.sh` to pick up the new file at their already-configured `GEOIP_DB_PATH` — this is not automatic, and should be called out explicitly in whatever changelog/release note accompanies this ship (not a code change, a deployment-runbook note).
 
 **Acceptance criteria:**
-- [ ] Script downloads a City-tier file, still with zero required local setup beyond `curl` (no signup/API key), still monthly-release-aware with the current-month/fallback-to-previous-month logic intact.
-- [ ] Script's own header comment and relevant docs accurately describe the new file's contents and size/accuracy tradeoffs.
-- [ ] Running the updated script against a scratch destination produces a file `geoip.ts`'s `Reader<CityResponse>` can actually open (manual smoke check, not an automated test — this script has no existing test coverage and this plan doesn't add any, consistent with its current untested status).
+- [x] Script downloads a City-tier file, still with zero required local setup beyond `curl` (no signup/API key), still monthly-release-aware with the current-month/fallback-to-previous-month logic intact.
+- [x] Script's own header comment and relevant docs accurately describe the new file's contents and size/accuracy tradeoffs.
+- [x] Running the updated script against a scratch destination produces a file `geoip.ts`'s `Reader<CityResponse>` can actually open (manual smoke check, not an automated test — this script has no existing test coverage and this plan doesn't add any, consistent with its current untested status).
 
 ---
 
@@ -148,9 +169,9 @@ Update the script to fetch DB-IP's free City Lite `.mmdb.gz` instead of Country 
 Add `<BreakdownList title="Regions" rows={breakdowns.regions} />` alongside the existing five `<BreakdownList>` calls (placed directly after `Countries`, matching Step 4's interface field placement). Update the two full `AnalyticsBreakdowns` literals in the test file (`breakdownsWithData`, `emptyBreakdowns`) to include a `regions` field — `emptyBreakdowns` gets `regions: []`; `breakdownsWithData` gets a small representative sample (e.g. `[{ key: 'US-CA', count: 4 }]`).
 
 **Acceptance criteria:**
-- [ ] "Regions" breakdown card renders with the same empty/loading/populated states the other five already handle correctly (no new state logic needed — confirm the existing generic handling covers it, don't add region-specific branching).
-- [ ] Both updated test literals compile and the existing loading/empty/populated `AdminAnalytics.test.tsx` cases still pass.
-- [ ] `make test` (client) passes; `npx tsc --noEmit` clean.
+- [x] "Regions" breakdown card renders with the same empty/loading/populated states the other five already handle correctly (no new state logic needed — confirm the existing generic handling covers it, don't add region-specific branching).
+- [x] Both updated test literals compile and the existing loading/empty/populated `AdminAnalytics.test.tsx` cases still pass.
+- [x] `make test` (client) passes; `npx tsc --noEmit` clean.
 
 ---
 
@@ -163,9 +184,9 @@ Add `<BreakdownList title="Regions" rows={breakdowns.regions} />` alongside the 
 Run `make test`, `make lint`, and (from `client/`) `npx tsc --noEmit`.
 
 **Acceptance criteria:**
-- [ ] `make test` fully green (server + client).
-- [ ] `make lint` clean.
-- [ ] `tsc --noEmit` clean.
+- [x] `make test` fully green (server + client).
+- [x] `make lint` clean.
+- [x] `tsc --noEmit` clean.
 
 ## Testing
 

@@ -108,6 +108,7 @@ export default function AdminAnalytics() {
             </a>
           </p>
         </div>
+        <BreakdownList title="Regions" rows={breakdowns.regions} />
         <BreakdownList title="Devices" rows={breakdowns.devices} />
         <BreakdownList title="Browsers" rows={breakdowns.browsers} />
         <BreakdownList title="Operating systems" rows={breakdowns.os} />
