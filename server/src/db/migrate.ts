@@ -65,6 +65,12 @@ const MIGRATIONS: Migration[] = [
     alreadyApplied: db => columnExists(db, 'settings', 'excluded_analytics_ips'),
     up: db => { db.prepare('ALTER TABLE settings ADD COLUMN excluded_analytics_ips TEXT').run() },
   },
+  {
+    version: 8,
+    description: 'events.region',
+    alreadyApplied: db => columnExists(db, 'events', 'region'),
+    up: db => { db.prepare('ALTER TABLE events ADD COLUMN region TEXT').run() },
+  },
 ]
 
 /**
