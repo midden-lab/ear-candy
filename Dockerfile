@@ -1,7 +1,7 @@
 # Base image: node:22.23.5-alpine (digest resolved via `docker buildx imagetools inspect`).
 # All four stages below must carry the same digest; Dependabot (docker ecosystem) bumps them.
 # Stage 1: Build React client
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS client-builder
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS client-builder
 WORKDIR /client
 COPY client/package*.json ./
 RUN npm ci
@@ -11,7 +11,7 @@ ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # Stage 2: Build Fastify server TypeScript (no native addons)
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS server-builder
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS server-builder
 WORKDIR /server
 COPY server/package*.json ./
 RUN npm ci --ignore-scripts
@@ -21,14 +21,14 @@ RUN npm run build
 # Stage 3: Install production deps, compiling native addons (bcrypt,
 # better-sqlite3) here. Build tools live only in this stage so they never
 # reach the final image.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS deps
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
 RUN apk add --no-cache python3 make g++
 WORKDIR /app
 COPY server/package*.json ./
 RUN npm ci --omit=dev
 
 # Stage 4: Production runner — compiled output only, no compilers
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runner
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS runner
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY server/package*.json ./
