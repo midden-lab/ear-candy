@@ -135,6 +135,18 @@ export function runMigrations(db: Database, opts: { dbPath?: string } = {}): voi
     )
   `).run()
 
+  // The admin password once it has been changed in the app; no row until then.
+  // Kept out of `settings`, which the admin settings routes return in full
+  // (see utils/adminPassword.ts).
+  db.prepare(`
+    CREATE TABLE IF NOT EXISTS admin_credential (
+      id              INTEGER PRIMARY KEY CHECK (id = 1),
+      password_hash   TEXT NOT NULL,
+      env_fingerprint TEXT,
+      changed_at      TEXT NOT NULL DEFAULT (datetime('now'))
+    )
+  `).run()
+
   // First-party content analytics (page views, plays, listen-progress
   // milestones, completions). Not version-tracked, same as the other base
   // tables — CREATE TABLE IF NOT EXISTS is always safe/idempotent. FK

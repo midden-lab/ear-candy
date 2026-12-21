@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { vi, beforeEach, afterEach, describe } from 'vitest'
 import App from '../App'
 import { usePlayerStore } from '../store/playerStore'
-import { getSettings, getSeasons, getEpisodes, getEpisode, logout } from '../api'
+import { getSettings, getSeasons, getEpisodes, getEpisode, logout, login, changePassword, getAdminSettings } from '../api'
 import { trackPageView } from '../utils/analytics'
 import { getDarkModeAccent } from '../utils/color'
 import type { Season, Episode } from '../types'
@@ -34,6 +34,8 @@ vi.mock('../api', () => ({
   getEpisode: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
+  changePassword: vi.fn(),
+  getAdminSettings: vi.fn(),
   createSeason: vi.fn(),
   updateSeason: vi.fn(),
   deleteSeason: vi.fn(),
@@ -234,6 +236,47 @@ it('applies accent color from settings to CSS variable', async () => {
   await waitFor(() =>
     expect(document.documentElement.style.getPropertyValue('--accent')).toBe(getDarkModeAccent('#ff0000'))
   )
+})
+
+describe('password change notice', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('does not show the notice again after signing back in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('/api/admin/session') ? Response.json({ authenticated: true }) : Response.json([])
+    ))
+    const settings = {
+      podcast_name: 'Test Pod', tagline: '', description: '', cover_art_path: null, favicon_path: null,
+      browser_tab_title: null, accent_color: '#ff0000', analytics_enabled: false,
+      track_returning_listeners: false, excluded_analytics_ips: null,
+    }
+    vi.mocked(getSettings).mockResolvedValue(settings)
+    vi.mocked(getAdminSettings).mockResolvedValue(settings)
+    vi.mocked(changePassword).mockResolvedValue(undefined)
+    vi.mocked(login).mockResolvedValue(undefined)
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Admin' }))
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await user.type(screen.getByLabelText('Current password'), 'old-password-old-password')
+    await user.type(screen.getByLabelText('New password'), 'new-password-new-password')
+    await user.type(screen.getByLabelText('Confirm new password'), 'new-password-new-password')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(await screen.findByRole('status')).toHaveTextContent('Password changed.')
+
+    await user.type(screen.getByLabelText('Password'), 'new-password-new-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ authenticated: false })))
+    await user.click(await screen.findByRole('button', { name: 'Admin' }))
+
+    expect(await screen.findByRole('heading', { name: 'Admin Login' })).toBeInTheDocument()
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(logout).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('document title and favicon', () => {

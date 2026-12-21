@@ -39,6 +39,9 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [view, setView] = useState<View>('player')
   const [adminTab, setAdminTab] = useState<AdminTab>('episodes')
+  // Shown on the login page straight after a password change. Signing in is the
+  // only way off that page, so clearing it there stops it reappearing later.
+  const [loginNotice, setLoginNotice] = useState<string | undefined>(undefined)
   // Which pane is focused on mobile. Set unconditionally on episode
   // selection (not gated by device class) so a desktop window resized down
   // to phone width behaves identically to an actual phone — AppShell only
@@ -204,6 +207,17 @@ export default function App() {
     setView('player')
   }
 
+  const handleLoginSuccess = () => {
+    setLoginNotice(undefined)
+    setView('admin')
+  }
+
+  const handlePasswordChanged = () => {
+    // The server has already revoked every session, so there is no logout call.
+    setLoginNotice('Password changed. Sign in with your new password.')
+    setView('admin-login')
+  }
+
   if (settings === null) {
     return (
       <div className="flex h-screen items-center justify-center text-zinc-500 dark:text-zinc-400">
@@ -213,7 +227,7 @@ export default function App() {
   }
 
   if (view === 'admin-login') {
-    return <AdminLogin onSuccess={() => setView('admin')} />
+    return <AdminLogin onSuccess={handleLoginSuccess} notice={loginNotice} />
   }
 
   if (view === 'admin') {
@@ -239,7 +253,7 @@ export default function App() {
             Analytics
           </button>
         </div>
-        {adminTab === 'episodes' ? <EpisodeManager /> : adminTab === 'settings' ? <AdminSettings /> : <AdminAnalytics />}
+        {adminTab === 'episodes' ? <EpisodeManager /> : adminTab === 'settings' ? <AdminSettings onPasswordChanged={handlePasswordChanged} /> : <AdminAnalytics />}
       </AdminLayout>
     )
   }

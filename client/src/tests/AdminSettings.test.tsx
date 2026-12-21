@@ -35,6 +35,7 @@ vi.mock('../api', () => ({
   getEpisodes: vi.fn(),
   getEpisode: vi.fn(),
   login: vi.fn(),
+  changePassword: vi.fn(),
   createSeason: vi.fn(),
   updateSeason: vi.fn(),
   deleteSeason: vi.fn(),
@@ -396,5 +397,19 @@ describe('AdminSettings', () => {
       await waitFor(() => expect(screen.getByText('HTTP 401')).toBeInTheDocument())
       expect(screen.getByDisplayValue('203.0.113.5')).toBeInTheDocument()
     })
+  })
+
+  it('reports a password change to its parent', async () => {
+    vi.mocked(api.changePassword).mockResolvedValueOnce(undefined)
+    const onPasswordChanged = vi.fn()
+    render(<AdminSettings onPasswordChanged={onPasswordChanged} />)
+
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'old-password-old-password' } })
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'new-password-new-password' } })
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password-new-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+
+    await waitFor(() => expect(onPasswordChanged).toHaveBeenCalledTimes(1))
+    expect(api.updateSettings).not.toHaveBeenCalled()
   })
 })
