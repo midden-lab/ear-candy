@@ -93,7 +93,7 @@ The live production deployment (via GitHub Actions, see `.github/workflows/ci-cd
 | `ADMIN_PASSWORD_HASH` | bcrypt hash of the initial admin password (cost 12 recommended — what `make setup` and `scripts/hash-password.sh` use; existing lower-cost hashes keep working). Use a password of at least 16 characters. Once the password is changed in the app, the stored one is used instead; if you forget it, set this to a new hash and redeploy (with Docker Compose, run `docker compose up -d`; `docker compose restart` does not re-read `.env`). |
 | `COOKIE_SECRET` | Secret used to sign session cookies — use a long random string |
 
-Both are required; the server will refuse to start in production if either is missing.
+`COOKIE_SECRET` is required: the server refuses to start without it, or with one under 32 characters. Keep `ADMIN_PASSWORD_HASH` set too: `docker-compose.prod.yml` refuses to start without it, it is the only password until the first in-app change, and a redeploy with a different value is the way back in if the in-app password is forgotten.
 
 ### Optional environment variables
 
