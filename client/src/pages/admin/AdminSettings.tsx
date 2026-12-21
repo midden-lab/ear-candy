@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react'
 import { getAdminSettings, updateSettings, uploadFavicon, getMyIp } from '../../api'
+import ChangePasswordForm from './ChangePasswordForm'
 
-export default function AdminSettings() {
+interface AdminSettingsProps {
+  onPasswordChanged?: () => void
+}
+
+export default function AdminSettings({ onPasswordChanged }: AdminSettingsProps) {
   const [podcastName, setPodcastName] = useState('')
   const [browserTabTitle, setBrowserTabTitle] = useState('')
   const [tagline, setTagline] = useState('')
@@ -198,6 +203,7 @@ export default function AdminSettings() {
           {loading ? 'Saving…' : 'Save'}
         </button>
       </form>
+      <ChangePasswordForm onChanged={() => onPasswordChanged?.()} />
     </div>
   )
 }

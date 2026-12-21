@@ -69,4 +69,12 @@ describe('AdminLogin', () => {
 
     resolveLogin()
   })
+
+  it('shows a notice with role="status" only when one is given', () => {
+    const { rerender } = render(<AdminLogin onSuccess={() => {}} />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    rerender(<AdminLogin onSuccess={() => {}} notice="Password changed." />)
+    expect(screen.getByRole('status')).toHaveTextContent('Password changed.')
+  })
 })

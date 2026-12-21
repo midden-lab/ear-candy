@@ -77,6 +77,29 @@ export async function logout(): Promise<void> {
   })
 }
 
+/**
+ * Changes the admin password. Success also ends every session, including this
+ * one. Throws an Error whose message is the text to show the admin.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const fallback = 'Could not change the password'
+  let res: Response
+  try {
+    res = await fetch('/api/admin/change-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+      credentials: 'include',
+    })
+  } catch {
+    throw new Error(fallback)
+  }
+  if (res.ok) return
+  if (res.status === 401) throw new Error('Your session has expired. Sign in again.')
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+  throw new Error(typeof body?.error === 'string' && body.error !== '' ? body.error : fallback)
+}
+
 export async function uploadAudio(file: File): Promise<{ path: string; duration_seconds: number }> {
   const formData = new FormData()
   formData.append('file', file)
