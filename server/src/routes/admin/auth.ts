@@ -1,9 +1,11 @@
 import type { FastifyPluginAsync } from 'fastify'
 import bcrypt from 'bcrypt'
 import { requireAdmin, buildSessionCookieValue, SESSION_MAX_AGE_MS } from '../../auth.js'
+import { activePasswordHash, newPasswordError, savePasswordHash } from '../../utils/adminPassword.js'
 
 const MAX_FAILED_ATTEMPTS = 10
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000
+const PASSWORD_HASH_COST = 12
 
 // A second, IP-independent counter — observability only, it NEVER blocks.
 // It used to hard-block every login (429) once 30 failures landed in 30
@@ -67,7 +69,12 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
       return reply.status(429).send({ error: 'Too many failed login attempts. Try again later.' })
     }
 
-    const hash = process.env.ADMIN_PASSWORD_HASH
+    // Hash and epoch are read together, before the await below. If the password
+    // changes while bcrypt is still comparing, the cookie then carries the old
+    // epoch and is already revoked — reading the epoch afterwards would hand a
+    // valid session to a login made with the old password.
+    const hash = activePasswordHash(app.db)
+    const { session_epoch } = app.db.prepare('SELECT session_epoch FROM settings').get() as { session_epoch: number }
     if (!hash) {
       req.log.error('ADMIN_PASSWORD_HASH is not set')
       return reply.status(500).send({ error: 'Internal server error' })
@@ -98,7 +105,6 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
 
     failedAttempts.delete(req.ip)
     req.log.info({ event: 'admin_login', outcome: 'success', ip: req.ip })
-    const { session_epoch } = app.db.prepare('SELECT session_epoch FROM settings').get() as { session_epoch: number }
     reply.setCookie('admin_session', buildSessionCookieValue(session_epoch), {
       signed: true,
       httpOnly: true,
@@ -126,6 +132,67 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
     reply.clearCookie('admin_session', { path: '/' })
     return { ok: true }
   })
+
+  // Lives in this plugin so a wrong current password counts against the same
+  // lockout counters as a wrong login: otherwise a stolen session cookie could
+  // be used to guess the password without limit. The order of the checks is
+  // part of the contract.
+  app.post<{ Body: { currentPassword?: unknown; newPassword?: unknown } | undefined }>(
+    '/admin/change-password',
+    { preHandler: requireAdmin },
+    async (req, reply) => {
+      if (isLockedOut(req.ip)) {
+        return reply.status(429).send({ error: 'Too many failed login attempts. Try again later.' })
+      }
+
+      const currentPassword = req.body?.currentPassword
+      if (typeof currentPassword !== 'string' || currentPassword === '') {
+        return reply.status(400).send({ error: 'currentPassword is required' })
+      }
+      const newPassword = req.body?.newPassword
+      const invalid = newPasswordError(newPassword)
+      // The typeof test only narrows the type; newPasswordError rejects non-strings.
+      if (invalid !== null || typeof newPassword !== 'string') {
+        return reply.status(400).send({ error: invalid })
+      }
+
+      const hash = activePasswordHash(app.db)
+      if (!hash) {
+        req.log.error('ADMIN_PASSWORD_HASH is not set')
+        return reply.status(500).send({ error: 'Internal server error' })
+      }
+
+      // 403, not 401: 401 means there is no session.
+      if (!(await bcrypt.compare(currentPassword, hash))) {
+        recordFailedAttempt(req.ip)
+        recordGlobalFailedAttempt(req.log)
+        req.log.info({ event: 'admin_password_change', outcome: 'failure', ip: req.ip })
+        return reply.status(403).send({ error: 'Current password is incorrect' })
+      }
+      failedAttempts.delete(req.ip)
+
+      if (newPassword === currentPassword) {
+        return reply.status(400).send({ error: 'newPassword must be different from the current password' })
+      }
+
+      const newHash = await bcrypt.hash(newPassword, PASSWORD_HASH_COST)
+      // `hash` was read before two awaits. If the active hash is no longer the
+      // same, another change got there first and this one must not overwrite it.
+      const saved = app.db.transaction((): boolean => {
+        if (activePasswordHash(app.db) !== hash) return false
+        savePasswordHash(app.db, newHash)
+        app.db.prepare('UPDATE settings SET session_epoch = session_epoch + 1').run()
+        return true
+      })()
+      if (!saved) {
+        return reply.status(409).send({ error: 'Password was changed by another request' })
+      }
+
+      req.log.info({ event: 'admin_password_change', outcome: 'success', ip: req.ip })
+      reply.clearCookie('admin_session', { path: '/' })
+      return { ok: true }
+    }
+  )
 
   app.get('/admin/session', { preHandler: requireAdmin }, async (_req, reply) => {
     return reply.send({ authenticated: true })

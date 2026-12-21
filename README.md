@@ -8,7 +8,7 @@ A self-hostable podcast webapp. Each deployment hosts a single podcast. Listener
 
 - **Server**: Fastify 5 + SQLite (via `better-sqlite3`) + TypeScript
 - **Client**: React 19 + Vite 5 + Tailwind CSS + Zustand
-- **Auth**: Single admin password stored as a bcrypt hash in an environment variable
+- **Auth**: Single admin password stored as a bcrypt hash — set initially by an environment variable, changeable on the admin Settings page (the new hash is kept in the database)
 - **Storage**: SQLite database + local audio/image file uploads, both in `server/data/`
 
 ---
@@ -26,7 +26,7 @@ PASSWORD='a-long-passphrase-16+-chars' make setup   # generates .env (bcrypt has
 make up                                              # docker compose up --build
 ```
 
-**Choose a strong admin password — at least 16 characters** (a passphrase of several random words is ideal). It is the only thing between the internet and full control of the site: there is no second factor and no in-app "change password" flow (changing it means regenerating the hash and redeploying). The login endpoint locks an IP out after 10 failed attempts, but that and bcrypt's cost only slow a guesser down — a long password is what actually stops one. `make setup` warns (but doesn't refuse) below 16 characters, never prints the password, and hashes it at bcrypt cost 12. To keep it out of your shell history, use `read -rs PASSWORD && export PASSWORD && make setup`.
+**Choose a strong admin password — at least 16 characters** (a passphrase of several random words is ideal). It is the only thing between the internet and full control of the site: there is no second factor. You can change it on the admin Settings page, which signs out every session. The login endpoint locks an IP out after 10 failed attempts, but that and bcrypt's cost only slow a guesser down — a long password is what actually stops one. `make setup` warns (but doesn't refuse) below 16 characters, never prints the password, and hashes it at bcrypt cost 12. To keep it out of your shell history, use `read -rs PASSWORD && export PASSWORD && make setup`.
 
 Run `make help` for the full list of shortcuts (`test`, `lint`, `e2e`, `e2e-ui`, `build-prod`, `up-prod`, ...).
 
@@ -90,7 +90,7 @@ The live production deployment (via GitHub Actions, see `.github/workflows/ci-cd
 
 | Variable | Description |
 |----------|-------------|
-| `ADMIN_PASSWORD_HASH` | bcrypt hash of the admin password (cost 12 recommended — what `make setup` and `scripts/hash-password.sh` use; existing lower-cost hashes keep working). Use a password of at least 16 characters. |
+| `ADMIN_PASSWORD_HASH` | bcrypt hash of the initial admin password (cost 12 recommended — what `make setup` and `scripts/hash-password.sh` use; existing lower-cost hashes keep working). Use a password of at least 16 characters. Once the password is changed in the app, the stored one is used instead; if you forget it, set this to a new hash and redeploy (with Docker Compose, run `docker compose up -d`; `docker compose restart` does not re-read `.env`). |
 | `COOKIE_SECRET` | Secret used to sign session cookies — use a long random string |
 
 Both are required; the server will refuse to start in production if either is missing.
@@ -175,6 +175,7 @@ All public endpoints are under `/api`. Admin endpoints require a valid session c
 | `POST` | `/api/admin/login` | Authenticate; sets session cookie |
 | `POST` | `/api/admin/logout` | Clear session cookie |
 | `GET` | `/api/admin/session` | Check whether the current session is authenticated |
+| `POST` | `/api/admin/change-password` | Change the admin password; signs out every session |
 | `POST/PUT/PATCH/DELETE` | `/api/admin/seasons/:id` | Season CRUD |
 | `POST/PUT/PATCH/DELETE` | `/api/admin/episodes/:id` | Episode CRUD |
 | `POST` | `/api/admin/upload` | Upload an audio file |
