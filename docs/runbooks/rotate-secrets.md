@@ -49,7 +49,9 @@ redeploy or GitHub Secret update is needed.
 
 Use this if the password is forgotten, or you can't sign in to change it. A
 redeploy with a **different** hash overrides the password set in the app;
-redeploying with the same value does not.
+redeploying with the same value does not. Sessions are tied to the password
+hash they were issued under, so a different hash also ends every session, while
+the same value ends none.
 
 1. Generate a hash for the new password and put it in the GitHub Secret:
    ```bash
@@ -58,14 +60,16 @@ redeploying with the same value does not.
 2. Trigger a deploy, same as above.
 3. Verify: log into the admin panel with the **new** password. The old
    password should now fail with `401 Invalid password`.
-4. If you're recovering from a leak, also change the password once in the app.
-   That signs out any session still open (a redeploy alone does not) and
-   replaces the previously stored hash.
+4. If you're recovering from a leak, you don't need to change the password
+   again in the app to sign out open sessions: the redeploy has ended them.
+   Changing it once more does still replace the previously stored hash.
 
 Two cases where an older password comes back:
 
 - Setting `ADMIN_PASSWORD_HASH` back to the exact value it had when the
   password was last changed in the app makes the stored password active again.
+  A session issued under it less than 24 hours earlier also works again, unless
+  the password has been changed in the app or someone has signed out since.
 - Rolling back to an image from before in-app password changes ignores the
   stored password, so the one in `ADMIN_PASSWORD_HASH` works again.
 

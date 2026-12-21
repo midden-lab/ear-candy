@@ -392,16 +392,14 @@ describe('POST /api/admin/change-password', () => {
     expect([res.statusCode, res.json()]).toEqual([400, { error: 'currentPassword is required' }])
   })
 
-  it('answers 500 when there is no active hash, after validating the input', async () => {
+  it('answers 401 when there is no active hash, since no session can outlive it', async () => {
     const app = await makeApp()
     const cookie = await sessionCookie(app)
     delete process.env.ADMIN_PASSWORD_HASH
 
-    const invalid = await change(app, cookie, { ...valid, newPassword: 'short' })
     const res = await change(app, cookie, valid)
 
-    expect(invalid.statusCode).toBe(400)
-    expect([res.statusCode, res.json()]).toEqual([500, { error: 'Internal server error' }])
+    expect([res.statusCode, res.json()]).toEqual([401, { error: 'Unauthorized' }])
   })
 
   it('shares the lockout counter with login', async () => {
@@ -736,5 +734,116 @@ describe('requireAdmin preHandler', () => {
     } finally {
       Date.now = realDateNow
     }
+  })
+})
+
+describe('lockout accounting', () => {
+  beforeEach(async () => {
+    process.env.ADMIN_PASSWORD_HASH = await bcrypt.hash(VALID_PASSWORD, 4)
+  })
+
+  afterEach(() => {
+    delete process.env.ADMIN_PASSWORD_HASH
+  })
+
+  it('counts a malformed login body exactly once', async () => {
+    const app = buildTestApp()
+    const send = (payload: object) => app.inject({ method: 'POST', url: '/api/admin/login', payload })
+
+    for (let i = 0; i < 10; i++) expect((await send({})).statusCode).toBe(400)
+    expect((await send({})).statusCode).toBe(429)
+  })
+
+  it('does not add rejected (429) attempts to the global spike counter', async () => {
+    const { app, logs } = buildTestAppWithLogCapture()
+
+    const res = await Promise.all(Array.from({ length: 40 }, () =>
+      app.inject({ method: 'POST', url: '/api/admin/login', payload: { password: 'wrongpassword' } })
+    ))
+
+    expect(res.filter((r) => r.statusCode === 429)).toHaveLength(30)
+    expect(logs.filter((l) => l.event === 'admin_login_global_failure_spike')).toHaveLength(0)
+  })
+})
+
+describe('sessions and the active password hash', () => {
+  const NEW_PASSWORD = 'new-password-new-password'
+  type App = ReturnType<typeof buildTestApp>
+
+  beforeEach(async () => {
+    process.env.ADMIN_PASSWORD_HASH = await bcrypt.hash(VALID_PASSWORD, 4)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete process.env.ADMIN_PASSWORD_HASH
+  })
+
+  async function cookieFor(app: App, password: string): Promise<string> {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/login', payload: { password } })
+    expect(res.statusCode).toBe(200)
+    return String(res.headers['set-cookie']).split(';')[0]
+  }
+
+  async function sessionStatus(app: App, cookie: string): Promise<number> {
+    const res = await app.inject({ method: 'GET', url: '/api/admin/session', headers: { cookie } })
+    return res.statusCode
+  }
+
+  async function saveNewPassword(app: App): Promise<void> {
+    savePasswordHash(app.db, await bcrypt.hash(NEW_PASSWORD, 4))
+  }
+
+  it('survives a restart with the same ADMIN_PASSWORD_HASH', async () => {
+    const cookie = await cookieFor(buildTestApp(), VALID_PASSWORD)
+
+    expect(await sessionStatus(buildTestApp(), cookie)).toBe(200)
+  })
+
+  it('ends when the variable is replaced while an in-app password is active', async () => {
+    const app = buildTestApp()
+    await saveNewPassword(app)
+    const cookie = await cookieFor(app, NEW_PASSWORD)
+    process.env.ADMIN_PASSWORD_HASH = await bcrypt.hash('recovery-password-123', 4)
+
+    expect(await sessionStatus(app, cookie)).toBe(401)
+  })
+
+  it('survives unsetting the variable while an in-app password is active', async () => {
+    const app = buildTestApp()
+    await saveNewPassword(app)
+    const cookie = await cookieFor(app, NEW_PASSWORD)
+    delete process.env.ADMIN_PASSWORD_HASH
+
+    expect(await sessionStatus(app, cookie)).toBe(200)
+  })
+
+  it('ends when there is no active hash at all', async () => {
+    const app = buildTestApp()
+    const cookie = await cookieFor(app, VALID_PASSWORD)
+    delete process.env.ADMIN_PASSWORD_HASH
+
+    expect(await sessionStatus(app, cookie)).toBe(401)
+  })
+
+  it('rejects a validly-signed cookie with no password tag', async () => {
+    const app = buildTestApp()
+    const signed = signCookie(`authenticated:${Date.now()}:0`, process.env.COOKIE_SECRET as string)
+
+    expect(await sessionStatus(app, `admin_session=${signed}`)).toBe(401)
+  })
+
+  it('issues an already-ended session if the hash is replaced while the password is being compared', async () => {
+    const app = buildTestApp()
+    const replacement = await bcrypt.hash('recovery-password-123', 4)
+    const compare = vi.spyOn(bcrypt, 'compare') as unknown as MockInstance<() => Promise<boolean>>
+    compare.mockImplementationOnce(async () => {
+      process.env.ADMIN_PASSWORD_HASH = replacement
+      return true
+    })
+
+    const cookie = await cookieFor(app, VALID_PASSWORD)
+
+    expect(await sessionStatus(app, cookie)).toBe(401)
   })
 })

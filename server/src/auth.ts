@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import type { FastifyRequest, FastifyReply } from 'fastify'
+import { activePasswordHash } from './utils/adminPassword.js'
 
 // A stolen/exfiltrated session cookie must not be valid forever (issue #30).
 // The signed cookie value carries its own issued-at timestamp so
@@ -15,8 +17,15 @@ const SESSION_MARKER = 'authenticated'
 // no per-session store needed). Without this, logout only ever cleared the
 // browser-side cookie: a copy obtained any other way (XSS, a compromised
 // browser profile, a captured log) stayed valid for up to 24h regardless.
-export function buildSessionCookieValue(epoch: number): string {
-  return `${SESSION_MARKER}:${Date.now()}:${epoch}`
+export function buildSessionCookieValue(epoch: number, passwordHash: string): string {
+  return `${SESSION_MARKER}:${Date.now()}:${epoch}:${passwordTag(passwordHash)}`
+}
+
+// Ties a session to the password hash it was issued under, so replacing the
+// hash (a recovery redeploy, which bumps no epoch) ends it. Truncated because
+// the cookie is signed, not encrypted.
+function passwordTag(passwordHash: string): string {
+  return createHash('sha256').update(passwordHash).digest('hex').slice(0, 16)
 }
 
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Promise<void> {
@@ -28,7 +37,7 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
   if (!result.valid || !result.value) {
     return reply.status(401).send({ error: 'Unauthorized' })
   }
-  const [marker, issuedAtStr, epochStr] = result.value.split(':')
+  const [marker, issuedAtStr, epochStr, tag] = result.value.split(':')
   const issuedAt = Number(issuedAtStr)
   const epoch = Number(epochStr)
   // A cookie issued before this change (`authenticated:<ts>`, no third
@@ -44,6 +53,11 @@ export async function requireAdmin(req: FastifyRequest, reply: FastifyReply): Pr
   }
   const row = req.server.db.prepare('SELECT session_epoch FROM settings').get() as { session_epoch: number } | undefined
   if (!row || row.session_epoch !== epoch) {
+    return reply.status(401).send({ error: 'Unauthorized' })
+  }
+  // A cookie without a tag fails here too.
+  const hash = activePasswordHash(req.server.db)
+  if (!hash || tag !== passwordTag(hash)) {
     return reply.status(401).send({ error: 'Unauthorized' })
   }
 }

@@ -92,9 +92,11 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
       return reply.status(400).send({ error: 'password is required' })
     }
 
+    // Counted before the await, or parallel guesses would all pass the lockout
+    // check above. A correct password clears the count again.
+    recordFailedAttempt(req.ip)
     const match = await bcrypt.compare(password, hash)
     if (!match) {
-      recordFailedAttempt(req.ip)
       recordGlobalFailedAttempt(req.log)
       // Deliberately never logs the submitted password itself — only the
       // outcome and requesting IP, enough to answer "did someone get in,
@@ -105,7 +107,7 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
 
     failedAttempts.delete(req.ip)
     req.log.info({ event: 'admin_login', outcome: 'success', ip: req.ip })
-    reply.setCookie('admin_session', buildSessionCookieValue(session_epoch), {
+    reply.setCookie('admin_session', buildSessionCookieValue(session_epoch, hash), {
       signed: true,
       httpOnly: true,
       sameSite: 'strict',
@@ -162,9 +164,10 @@ export const adminAuthRoute: FastifyPluginAsync = async (app) => {
         return reply.status(500).send({ error: 'Internal server error' })
       }
 
+      // Counted before the await, as in login.
+      recordFailedAttempt(req.ip)
       // 403, not 401: 401 means there is no session.
       if (!(await bcrypt.compare(currentPassword, hash))) {
-        recordFailedAttempt(req.ip)
         recordGlobalFailedAttempt(req.log)
         req.log.info({ event: 'admin_password_change', outcome: 'failure', ip: req.ip })
         return reply.status(403).send({ error: 'Current password is incorrect' })
