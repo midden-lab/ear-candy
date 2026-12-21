@@ -3,9 +3,10 @@ import { login } from '../api'
 
 interface AdminLoginProps {
   onSuccess: () => void
+  notice?: string
 }
 
-export default function AdminLogin({ onSuccess }: AdminLoginProps) {
+export default function AdminLogin({ onSuccess, notice }: AdminLoginProps) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -28,6 +29,7 @@ export default function AdminLogin({ onSuccess }: AdminLoginProps) {
     <div className="flex h-screen items-center justify-center bg-zinc-50 dark:bg-zinc-950">
       <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-zinc-900 p-8 shadow-xl ring-1 ring-zinc-200 dark:ring-0">
         <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900 dark:text-zinc-100">Admin Login</h1>
+        {notice && <p role="status" className="mb-4 text-center text-sm text-green-600 dark:text-green-400">{notice}</p>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label htmlFor="password" className="block text-sm text-zinc-500 dark:text-zinc-400 mb-1">Password</label>
