@@ -139,7 +139,7 @@ describe('runMigrations', () => {
       runMigrations(db)
       expect(columns(db, 'events')).toEqual([
         'id', 'event_type', 'episode_id', 'season_id', 'session_id',
-        'position_pct', 'referrer', 'country', 'device_type', 'os', 'browser', 'created_at',
+        'position_pct', 'referrer', 'country', 'device_type', 'os', 'browser', 'created_at', 'region',
       ])
     })
 
@@ -288,7 +288,7 @@ describe('runMigrations', () => {
   })
 
   describe('schema_migrations tracking', () => {
-    it('records all seven migrations as applied on a fresh database', () => {
+    it('records all eight migrations as applied on a fresh database', () => {
       const db = new Database(':memory:')
       runMigrations(db)
       const rows = db.prepare('SELECT version, description FROM schema_migrations ORDER BY version').all()
@@ -300,6 +300,7 @@ describe('runMigrations', () => {
         { version: 5, description: 'settings.track_returning_listeners' },
         { version: 6, description: 'settings.session_epoch' },
         { version: 7, description: 'settings.excluded_analytics_ips' },
+        { version: 8, description: 'events.region' },
       ])
     })
 
@@ -313,7 +314,7 @@ describe('runMigrations', () => {
 
       expect(() => runMigrations(db)).not.toThrow()
       const rows = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all()
-      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }])
+      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }])
     })
 
     it('running migrations again with everything already applied is a no-op', () => {

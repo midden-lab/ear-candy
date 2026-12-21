@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { AnalyticsEventType } from '../types.js'
 import { isKnownCrawler } from '../utils/crawler.js'
-import { resolveCountry } from '../utils/geoip.js'
+import { resolveGeo } from '../utils/geoip.js'
 import { parseUserAgent } from '../utils/userAgent.js'
 import { isExcludedIp } from '../utils/ipMatch.js'
 
@@ -141,12 +141,13 @@ export const analyticsRoute: FastifyPluginAsync = async (app) => {
     }
     capWindow.inserts += 1
 
-    const country = await resolveCountry(req.ip)
+    // One lookup yields both codes; the IP itself is never stored (PRIV-1).
+    const { country, region } = await resolveGeo(req.ip)
     const { deviceType, os, browser } = parseUserAgent(req.headers['user-agent'])
 
     app.db.prepare(`
-      INSERT INTO events (event_type, episode_id, season_id, session_id, position_pct, referrer, country, device_type, os, browser)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO events (event_type, episode_id, season_id, session_id, position_pct, referrer, country, region, device_type, os, browser)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       event_type,
       episodeId ?? null,
@@ -155,6 +156,7 @@ export const analyticsRoute: FastifyPluginAsync = async (app) => {
       position_pct ?? null,
       referrer ?? null,
       country,
+      region,
       deviceType,
       os,
       browser
