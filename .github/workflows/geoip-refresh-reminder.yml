@@ -1,0 +1,34 @@
+name: GeoIP refresh reminder
+
+# DB-IP publishes a new Lite database every month. Nothing in CI downloads it
+# (CI never touches the host for maintenance), so this opens one issue a month
+# pointing at the runbook. It needs no secrets and never connects to the host.
+on:
+  schedule:
+    - cron: '0 15 5 * *'   # 15:00 UTC on the 5th: after DB-IP's monthly release
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open a refresh issue unless one is already open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh label create geoip-refresh --color 0e8a16 --description "Monthly DB-IP database refresh" 2>/dev/null || true
+          open=$(gh issue list --label geoip-refresh --state open --json number --jq 'length')
+          if [ "$open" -gt 0 ]; then
+            echo "A refresh issue is already open; nothing to do."
+            exit 0
+          fi
+          month=$(date -u +%Y-%m)
+          gh issue create --label geoip-refresh \
+            --title "Refresh the DB-IP GeoIP database ($month)" \
+            --body "DB-IP has published its $month Lite release. Follow \`docs/runbooks/geoip-refresh.md\` to download it on the production host, verify it, and activate it (deploy or container restart). Close this issue when done."
