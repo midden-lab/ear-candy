@@ -158,7 +158,9 @@ Three things to weigh before you switch:
 
 The same CC BY 4.0 attribution applies to the region data: credit DB-IP.com wherever it's shown (the admin analytics page's existing "IP geolocation by DB-IP" credit covers it). **Already have a database configured?** Re-run the script with `--city` and update `GEOIP_DB_PATH` to the new path — deployments don't upgrade themselves, and events recorded before the swap have no `region` to break down.
 
-**Setting it up:** both `docker-compose.prod.yml` and the GitHub Actions `deploy` job (`.github/workflows/ci-cd.yml`) already point `GEOIP_DB_PATH` at the same conventional location — `/app/data/geoip/dbip-country-lite.mmdb` inside the container, i.e. `<your data dir>/geoip/dbip-country-lite.mmdb` on the host (the same bind-mounted directory that holds `db.sqlite` and `uploads/`). Setting the env var alone isn't enough, though — a file also has to actually exist there. On any host with SSH access to where the container's data directory lives:
+**The GitHub Actions `deploy` job picks the database by itself:** if `/opt/ear-candy/data/geoip/dbip-city-lite.mmdb` exists on the Droplet it sets `GEOIP_DB_PATH` to the City Lite file, otherwise to Country Lite, and prints which one it chose. Download City Lite there to switch the region breakdown on, delete it to switch it off; either takes effect on the next deploy.
+
+**Setting it up:** `docker-compose.prod.yml` (and the deploy job, when no City Lite file is present) points `GEOIP_DB_PATH` at the same conventional location — `/app/data/geoip/dbip-country-lite.mmdb` inside the container, i.e. `<your data dir>/geoip/dbip-country-lite.mmdb` on the host (the same bind-mounted directory that holds `db.sqlite` and `uploads/`). Setting the env var alone isn't enough, though — a file also has to actually exist there. On any host with SSH access to where the container's data directory lives:
 ```bash
 scripts/fetch-geoip-db.sh <your-data-dir>/geoip/dbip-country-lite.mmdb
 ```
