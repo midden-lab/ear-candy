@@ -398,6 +398,13 @@ jobs:
             # working container at all.
             HARDEN=(--cap-drop ALL --security-opt no-new-privileges:true)
 
+            if [ -f /opt/ear-candy/data/geoip/dbip-city-lite.mmdb ]; then
+              GEOIP_DB_PATH=/app/data/geoip/dbip-city-lite.mmdb
+            else
+              GEOIP_DB_PATH=/app/data/geoip/dbip-country-lite.mmdb
+            fi
+            echo "GeoIP database: $GEOIP_DB_PATH"
+
             run_app() {
               # TRUSTED_PROXY_IPS: 172.17.0.1 is this Droplet's default Docker
               # bridge gateway — Caddy runs on the host and reverse-proxies to
@@ -410,14 +417,18 @@ jobs:
               # it's declared here next to the rest of the deploy config it
               # depends on, not hardcoded into application source.
               #
-              # GEOIP_DB_PATH is always set to this same path, unconditionally
-              # — the app degrades gracefully (country breakdown just stays
-              # empty) if no file exists there yet, so there's no need to
-              # branch on whether it's actually present. The file itself
-              # lives under the bind-mounted /opt/ear-candy/data (persists
-              # across deploys/container recreation) and is NOT something
-              # this workflow downloads — run scripts/fetch-geoip-db.sh
-              # against the Droplet to populate/refresh it (see README).
+              # GEOIP_DB_PATH: the City Lite file when it is present on the
+              # host (country + region breakdowns, ~120 MB more memory), else
+              # the Country Lite path (country only; the app degrades
+              # gracefully — breakdowns just stay empty — if no file exists
+              # there either). Chosen once per deploy, below, so the region
+              # breakdown is switched on by putting the file in place and
+              # off again by deleting it; either takes effect on the next
+              # deploy. The files live under the bind-mounted
+              # /opt/ear-candy/data (persist across deploys) and are NOT
+              # something this workflow downloads — run
+              # scripts/fetch-geoip-db.sh [--city] against the Droplet to
+              # populate/refresh them (see README).
               # A real deploy once ran with this env var missing entirely —
               # the file existed on disk but the running container was never
               # told where to look, so country tracking silently stayed off
@@ -446,7 +457,7 @@ jobs:
                 -e COOKIE_SECRET="$DEPLOY_COOKIE_SECRET" \
                 -e ADMIN_PASSWORD_HASH="$DEPLOY_ADMIN_PASSWORD_HASH" \
                 -e TRUSTED_PROXY_IPS="127.0.0.1,::1,172.17.0.1" \
-                -e GEOIP_DB_PATH="/app/data/geoip/dbip-country-lite.mmdb" \
+                -e GEOIP_DB_PATH="$GEOIP_DB_PATH" \
                 -e EVENTS_RETENTION_DAYS="$DEPLOY_EVENTS_RETENTION_DAYS" \
                 -e PUBLIC_ORIGIN="$DEPLOY_PUBLIC_ORIGIN" \
                 "$1"
