@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { resolveCountry, __resetGeoipCacheForTests, __setGeoipReaderForTests } from '../src/utils/geoip.js'
+import { resolveCountry, resolveGeo, __resetGeoipCacheForTests, __setGeoipReaderForTests } from '../src/utils/geoip.js'
 
 describe('resolveCountry', () => {
   const originalEnv = process.env.GEOIP_DB_PATH
@@ -70,5 +70,43 @@ describe('resolveCountry', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true })
     }
+  })
+})
+
+describe('resolveGeo', () => {
+  beforeEach(() => {
+    __resetGeoipCacheForTests()
+  })
+
+  afterEach(() => {
+    __resetGeoipCacheForTests()
+  })
+
+  it('returns the country and "<country> / <name>" region for a City-tier record', async () => {
+    __setGeoipReaderForTests({
+      get: () => ({ country: { iso_code: 'US', geoname_id: 1, names: { en: 'United States' } }, subdivisions: [{ geoname_id: 2, names: { en: 'California' } }] }),
+    })
+    await expect(resolveGeo('8.8.8.8')).resolves.toEqual({ country: 'US', region: 'US / California' })
+  })
+
+  it('returns a null region for a Country-tier record with no subdivisions', async () => {
+    __setGeoipReaderForTests({
+      get: () => ({ country: { iso_code: 'US', geoname_id: 1, names: { en: 'United States' } } }),
+    })
+    await expect(resolveGeo('8.8.8.8')).resolves.toEqual({ country: 'US', region: null })
+  })
+
+  it('rejects a subdivision name containing a control character, keeping the country', async () => {
+    __setGeoipReaderForTests({
+      get: () => ({ country: { iso_code: 'US', geoname_id: 1, names: { en: 'United States' } }, subdivisions: [{ geoname_id: 2, names: { en: 'Cali\nfornia' } }] }),
+    })
+    await expect(resolveGeo('8.8.8.8')).resolves.toEqual({ country: 'US', region: null })
+  })
+
+  it('returns nulls (not throw) if the reader itself throws', async () => {
+    __setGeoipReaderForTests({
+      get: () => { throw new Error('invalid IP address') },
+    })
+    await expect(resolveGeo('not-an-ip')).resolves.toEqual({ country: null, region: null })
   })
 })

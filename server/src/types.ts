@@ -37,6 +37,7 @@ export interface AnalyticsEpisodeStat {
 
 export interface AnalyticsBreakdowns {
   countries: { key: string; count: number }[]
+  regions: { key: string; count: number }[]
   devices: { key: string; count: number }[]
   browsers: { key: string; count: number }[]
   os: { key: string; count: number }[]

@@ -30,6 +30,7 @@ const episodeStatsWithData: AnalyticsEpisodeStat[] = [
 
 const breakdownsWithData: AnalyticsBreakdowns = {
   countries: [{ key: 'US', count: 20 }, { key: 'CA', count: 5 }],
+  regions: [{ key: 'US / California', count: 6 }],
   devices: [{ key: 'desktop', count: 15 }, { key: 'mobile', count: 10 }],
   browsers: [{ key: 'Chrome', count: 18 }],
   os: [{ key: 'macOS', count: 11 }],
@@ -40,7 +41,7 @@ const emptyOverview: AnalyticsOverview = {
   totalPageViews: 0, totalPlayStarts: 0, totalPlayCompletes: 0,
   uniqueSessions: 0, newSessions: 0, returningSessions: 0, timeseries: [],
 }
-const emptyBreakdowns: AnalyticsBreakdowns = { countries: [], devices: [], browsers: [], os: [], referrers: [] }
+const emptyBreakdowns: AnalyticsBreakdowns = { countries: [], regions: [], devices: [], browsers: [], os: [], referrers: [] }
 
 function mockData(overview = overviewWithData, episodes = episodeStatsWithData, breakdowns = breakdownsWithData) {
   vi.mocked(api.getAnalyticsOverview).mockResolvedValue(overview)
